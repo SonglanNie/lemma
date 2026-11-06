@@ -154,6 +154,30 @@ public enum PageReferenceAnalyzer {
         guard start > 0 else { return nil }
         return string.substring(with: string.lineRange(for: NSRange(location: start - 1, length: 0))).trimmingCharacters(in: .newlines)
     }
+    /// Whether the parenthesis after a label, at `location` or after spaces, makes the label a citation: a part's label set
+    /// against the number (“Lemma 2.5(c)”, “Theorem 3.1(3)”), or words in parentheses followed on their line by a lower-case
+    /// word (“Theorem 1.1.9 (with parameters) gives”). A part's head in a solution ends its line or is followed by a colon
+    /// or a dash (“Problem 1(e): Orthogonality”). A head's title is followed by its statement, which may open with a variable
+    /// (“(Associativity) x + (y + z)”) or, on the next line, with a word PDFKit moved; and a parenthesis holding a formula
+    /// is no title (“Example 65 (0, 1) and”).
+    static func citesInParentheses(_ string: NSString, after location: Int) -> Bool {
+        let rest = string.substring(with: NSRange(location: location, length: min(240, string.length - location)))
+        if rest.range(of: #"^\((?:[a-z]|[ivx]{1,4}|\d{1,2})\)(?![ \t]*(?:[:\x{2013}\x{2014}]|\v|$))"#, options: .regularExpression) != nil { return true }
+        guard let open = rest.firstIndex(of: "("), rest[..<open].allSatisfy({ $0 == " " || $0 == "\t" }) else { return false }
+        var depth = 0
+        for index in rest[open...].indices {
+            if rest[index] == "(" { depth += 1 } else if rest[index] == ")" { depth -= 1 } else { continue }
+            guard depth == 0 else { continue }
+            let inside = rest[rest.index(after: open)..<index], after = rest[rest.index(after: index)...]
+            return inside.range(of: #"\p{L}{3,}"#, options: .regularExpression) != nil
+                && after.range(of: #"^[ \t]*[a-z]{2,}\b"#, options: .regularExpression) != nil
+        }
+        return false
+    }
+    /// Words a sentence cannot end on, so a line stopping at one runs on. A paragraph can end without a full stop before a
+    /// head (“Now we can prove⏎Theorem 14.15”), which is why a lower-case word alone says nothing.
+    static let unfinishedSentenceEndings: Set<String> = ["a", "after", "an", "and", "apply", "applying", "as", "at", "before", "between", "by", "cf", "for", "from",
+                                                         "in", "into", "of", "on", "or", "see", "than", "that", "the", "to", "under", "use", "using", "via", "with"]
     /// Glyphs some books set before an exercise or statement head: a solution mark, a difficulty star, a bullet.
     static let leadingMarks: Set<Character> = ["◃", "▹", "▷", "◁", "⊳", "⊲", "▸", "►", "▶", "★", "☆", "✩", "✱", "∗", "*", "⋆", "•", "†", "‡", "♦", "◦"]
 
@@ -351,6 +375,16 @@ public enum PageReferenceAnalyzer {
             guard let bounds = page.selection(for: range)?.bounds(for: page), !bounds.isEmpty, !bounds.isNull, LayoutFragment.isSane(bounds) else { return nil }
             return bounds
         }
+        /// Whether a label opening a line carries on the sentence above it (“…and use⏎Lemma 1:”, “…as in⏎Theorem 3 (in
+        /// particular…”): the line above has no room left for the label and stops where no sentence can. The page's geometry
+        /// and its text must agree on that line: PDFKit can report lines far taller than they are, and read them out of order.
+        func continuesSentence(_ location: Int, label: CGRect) -> Bool {
+            guard let above = ReferenceLayout.lineRunningInto(label, fragments: fragments(), page: box),
+                  let previous = Self.previousLine(before: location, in: string),
+                  let word = above.split(whereSeparator: \.isWhitespace).last, word == previous.split(whereSeparator: \.isWhitespace).last,
+                  let last = word.last else { return false }
+            return last == "," || (last.isLowercase && Self.unfinishedSentenceEndings.contains(word.drop { !$0.isLetter }.lowercased()))
+        }
         let bold = (options.emphasis ?? []).filter { $0.style == .bold }
         let boldRuns = bold.map(\.range)
         let pageHasBold = !boldRuns.isEmpty
@@ -421,6 +455,8 @@ public enum PageReferenceAnalyzer {
                 default:
                     if capitalized || bold {
                         guard following.map({ $0.isNewline || ".:(".contains($0) || $0.isUppercase }) ?? true else { continue }
+                        // A citation can wrap to the start of a line and look like a head. A bold label or one in capitals is never one.
+                        if !bold, !mention.text.prefix(3).allSatisfy(\.isUppercase), continuesSentence(mention.range.location, label: label) { continue }
                     } else {
                         // Small capitals print “lemma 16.2”; a lower-case head elsewhere is a sentence continuing from the line
                         // above · unless space sets it apart from that line (“definition 10.1 (γ-Weak-Learnability)”, or a head
@@ -428,6 +464,10 @@ public enum PageReferenceAnalyzer {
                         guard following.map({ $0 == "." || $0.isUppercase }) == true
                                 || ReferenceLayout.isSeparatedAbove(label, fragments: fragments(), page: box) else { continue }
                     }
+                    // A citation of a part can open a line under a display: “Lemma 2.5(c) gives…”, or “property 3.5(4) for…”.
+                    // So can a citation with a remark in parentheses: “Theorem 1.1.9 (with parameters) gives…”. A head's title
+                    // in parentheses is followed by its statement: “Proposition 15 (Associativity) x + (y + z) = …”.
+                    if !bold, following == "(", Self.citesInParentheses(string, after: mention.range.upperBound) { continue }
                     let gap: CGFloat = key.kind == .algorithm ? 12 : 7
                     add(key, anchor: label, region: ReferenceLayout.blockBelow(start: label, fragments: fragments(), page: box, gap: gap, maximumHeight: key.kind == .algorithm ? 280 : 230),
                         at: mention.range.location)
@@ -621,11 +661,22 @@ extension ReferenceLayout {
         let above = rows[index - 1]
         return above.minY - rows[index].maxY >= 6 || !isBodyText(above, column: column)
     }
+
+    /// The end of the line that the line at `rect` runs on from, if any: the one above it at line spacing, too full for
+    /// `rect` to fit at its end. Read from fragments, since `rows` joins two lines when tall formulas make them overlap.
+    static func lineRunningInto(_ rect: CGRect, fragments: [LayoutFragment], page: CGRect) -> String? {
+        let column = column(containing: rect.midX, near: rect.midY, fragments: fragments, page: page, margins: true)
+        let above = fragments.filter { column.contains($0.bounds.midX) && $0.bounds.midY > rect.midY + rect.height * 0.4 && !isRotated($0) }
+        guard let nearest = above.min(by: { $0.bounds.midY < $1.bounds.midY }), nearest.bounds.minY - rect.maxY < 6,
+              let end = above.filter({ abs($0.bounds.midY - nearest.bounds.midY) < nearest.bounds.height / 2 }).max(by: { $0.bounds.maxX < $1.bounds.maxX }),
+              end.bounds.maxX + rect.width > column.upperBound else { return nil }
+        return end.text
+    }
 }
 
 /// Persisted reference scanning, so a book is analysed once. Bump `currentVersion` when heuristics change.
 public struct ReferenceCache: Codable, Sendable {
-    public static let currentVersion = 4
+    public static let currentVersion = 5
     public var version = ReferenceCache.currentVersion
     public var scannedPages: Set<Int> = []
     public var targets: [ReferenceTarget] = []
