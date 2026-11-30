@@ -1,0 +1,87 @@
+% Fixture: proofs whose pages PDFKit reads out of order. A long aligned display in Lemma 4 puts some of its pieces at the
+% start and the end of its page's text, inside the ranges of the proofs before and after it. Lemma 4's proof turns the
+% page, so the page number falls inside its range, and a citation of a part (“Lemma 1(c) gives”) opens a line under a
+% display there. PDFKit reads the last line of Lemma 2's proof as far taller than it is, and amsthm sets Lemma 1's box
+% alone on its row.
+% Compile with: tectonic proof-geometry.tex
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\newtheorem{lemma}{Lemma}
+\newcommand{\filler}{The estimate follows by bounding each term of the expansion in turn and collecting the powers of the
+parameter, which leaves a sum whose coefficients are bounded uniformly. Every bound below uses only the estimates stated
+before it, so the constants do not depend on the size of the problem.\par}
+\begin{document}
+
+\begin{lemma}[three identities]\label{lem:one}
+Let $n\ge 2$. Then (a) $a_n\ge0$, (b) $b_n\ge0$, and (c) $\|A_n\|\le 1/(2\sinh\lambda)$.
+\end{lemma}
+\begin{proof}
+\filler\filler\filler\filler\filler
+\end{proof}
+
+\begin{lemma}[a decomposition]\label{lem:two}
+Let $n\ge 16$ and $r=1/\rho$. Then $\|Q_n\|\le M^{\mathrm{lin}}_n(r)+M^{\mathrm{low}}_n(r)$.
+\end{lemma}
+\begin{proof}
+We decompose $Q_n$ as
+\[
+  Q_n(\zeta)=\frac{8}{n^3}\Bigl[A_n(\zeta)-\sum_{\substack{p\ge n\\ p\equiv n \pmod 2}}p\,\zeta^p\Bigr]
+  +\sum_{\substack{p_*<p\le n-2\\ p\equiv n \pmod 2}}D(p)\,\zeta^p.
+\]
+Summing the tail gives the linear part.
+\filler\filler\filler\filler\filler
+Combining these bounds with $\|P_n\|_{1,\rho}=\rho^n\|Q_n\|_{1,r}$ and the definition establishes the inequality for
+$\widetilde G_n(\rho)$.
+\end{proof}
+
+\begin{lemma}[explicit bounds]\label{lem:three}
+Let $n\ge16$. Then $\rho^n M^{\mathrm{lin}}_n(r)$ is at most the sum of the three quantities below.
+\end{lemma}
+\begin{proof}
+\filler\filler\filler\filler\filler
+The last step uses $q_1^2-4\ge(n-7)(n+1)/4$ and $1-e^{-2\mu}\ge1-e^{-2\lambda_0}$, which establishes the bound.
+\end{proof}
+
+We now assemble the explicit upper bound $H_\gamma(n)$ along the curves $\rho^n=\gamma n^3$.
+
+\begin{lemma}[explicit bound on the curves $\rho^n=\gamma n^3$]\label{lem:four}
+Let $\gamma>0$ and let $n\ge16$ be an integer, and define $H_\gamma(n)$ as the sum of the twelve terms:
+\begin{align*}
+  H_\gamma(n)={}&\underbrace{\frac{15}{4}\gamma e^{\lambda}}_{\text{main term}}
+    +\frac{15}{4}\frac{e^{2\lambda}}{n^2}
+    +\frac{15}{4}\frac{e^{\lambda}}{n^2 t} \\
+    &+45\gamma e^{3\lambda}\Bigl(\frac{n}{n-1}\Bigr)^5\frac{1}{t^2}
+    +270\beta\gamma e^{3\lambda}\cosh(3\lambda)\Bigl(\frac{n}{n-1}\Bigr)^7\frac{1}{t^4}
+    +\frac{7995}{2}\gamma e^{3\lambda}\Bigl(\frac{n}{n-1}\Bigr)^5\frac{1}{n^2} \\
+    &+30\gamma^{1/2}e^{3\lambda}\,\frac{n^{3/2}(n+1)}{(n-1)^2(n+3)^2}
+    +\frac{15}{4}\gamma^{1/2}e^{2\lambda}\lambda^{1/2}\,\frac{n^{3/2}}{(n-1)(n+3)} \\
+    &+\frac{15}{16}e^{\lambda}\sinh\lambda\Bigl[1+(e-1)\lambda\Bigl(1+\log\frac{1}{\lambda}\Bigr)\Bigr]
+    +\frac{15}{16}\frac{e^{\lambda}\sinh\lambda}{1-\lambda^2}\Bigl(\frac{e}{4}\lambda t+4\gamma^{1/4}n^{-1/4}\Bigr) \\
+    &+\frac{15}{4}\gamma^{1/2}e^{3\lambda}\,\frac{\sinh\lambda}{\lambda}\,\frac{t}{t-t_0}\,\frac{n^{3/2}}{(n-7)(n+1)}
+    +\frac{15}{16}e^\lambda\sinh\lambda\sqrt{\frac{5}{1-\gamma^{-4}n^{-12}}+\frac{4}{n^2}}.
+\end{align*}
+Then the following statements hold:
+\begin{enumerate}
+\item[(a)] if $\lambda\le\frac{1}{2}$, then $G_n(\rho)\le H_\gamma(n)$;
+\item[(b)] for each fixed $\gamma>0$, $\lim_{n\to\infty}H_\gamma(n)=\frac{15}{4}\gamma$.
+\end{enumerate}
+\end{lemma}
+\begin{proof}
+(a) Since $t>t_0$, Lemmas~\ref{lem:two} and~\ref{lem:three} apply. Writing $\frac{15}{32}(\rho^2-1)=\frac{15}{16}e^\lambda\sinh\lambda$,
+we bound each component as follows. For the first term,
+\[
+  \frac{15}{16}e^\lambda\sinh\lambda\cdot\frac{4\rho^n}{n^3\sinh\lambda}\le\frac{15}{4}\gamma e^\lambda\sum_{\substack{p\ge n\\ p\equiv n \pmod 2}}r^p.
+\]
+Lemma~\ref{lem:one}(c) gives $\|A_n\|_{1,r}\le1/(2\sinh\lambda)$, so for terms 1--3,
+\[
+  \frac{15}{16}e^\lambda\sinh\lambda\cdot\frac{4\rho^n}{n^3\sinh\lambda}=\frac{15}{4}\gamma e^\lambda,\qquad
+  \frac{15}{16}e^\lambda\sinh\lambda\cdot\frac{8}{n^3}\Bigl[\frac{n}{1-r^2}+\frac{2r^2}{(1-r^2)^2}\Bigr]
+  \le\frac{15}{4}\frac{e^{2\lambda}}{n^2}+\frac{15}{4}\frac{e^\lambda}{n^2t}.
+\]
+(b) follows from (a).
+\end{proof}
+
+\end{document}

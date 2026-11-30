@@ -4,7 +4,7 @@ import PDFKit
 
 /// The book analysis on documents typeset differently from ESL: LaTeX articles with undotted equation numbers and
 /// numeric citations, a book with chapters, an index and author–year citations, and an amsart paper with equation
-/// numbers on the left and alphabetic citation keys, an article whose proofs run for pages, and proofs that PDFKit reads in pieces or across two columns. The fixtures are compiled from the `.tex` files beside them.
+/// numbers on the left and alphabetic citation keys, an article whose proofs run for pages, and proofs that PDFKit reads in pieces, across two columns or out of order. The fixtures are compiled from the `.tex` files beside them.
 final class GeneralityTests: XCTestCase {
     private func fixture(_ name: String) throws -> URL {
         try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "pdf", subdirectory: "Fixtures"), "Missing fixture \(name).pdf")
@@ -85,12 +85,66 @@ final class GeneralityTests: XCTestCase {
         XCTAssertEqual(twoColumns.count, 2, "A proof in both columns of a page folds each column apart: \(twoColumns)")
         if twoColumns.count == 2 { XCTAssertLessThan(twoColumns[0].maxX, twoColumns[1].minX, "The left column comes first.") }
 
+        // amsthm's box sits alone on its row at the second column's right edge, level with a line of the first column.
+        let text = (document.page(at: lemma.start.pageIndex)?.string ?? "") as NSString
+        let lastLine = text.range(of: "part of the problem.", options: .backwards), following = text.range(of: "The text after the proof continues")
+        XCTAssertNotEqual(lastLine.location, NSNotFound); XCTAssertNotEqual(following.location, NSNotFound)
+        XCTAssertTrue(lemma.endsWithMark, "The box in the second column ends Lemma 2's proof.")
+        XCTAssertEqual(lemma.end, TextPoint(pageIndex: lemma.start.pageIndex, location: lastLine.upperBound), "The proof ends with its last line.")
+        XCTAssertLessThan(lemma.end, TextPoint(pageIndex: lemma.start.pageIndex, location: following.location), "The text after the proof is not part of it.")
+
         for proof in [theorem, lemma] {
             let page = try XCTUnwrap(document.page(at: proof.start.pageIndex))
             let head = try XCTUnwrap(PageTextMap.bounds(of: proof.start.location, on: page))
             let first = try XCTUnwrap(proof.regions.first?.region.rect)
             XCTAssertTrue(first.contains(CGPoint(x: head.midX, y: head.midY)), "The first panel, which holds the fold control, starts at “Proof”.")
             XCTAssertLessThan(first.maxY - head.maxY, 4, "The first panel's top is the proof's first line.")
+        }
+    }
+
+    func testProofPanelsFollowThePageWhenPDFKitReadsItOutOfOrder() throws {
+        let analysis = try analyze("proof-geometry")
+        let document = try XCTUnwrap(PDFDocument(url: try fixture("proof-geometry")))
+        let structure = analysis.structure
+        let lemmas = (1...4).map { ReferenceKey(kind: .theorem, number: "\($0)", name: "Lemma") }
+
+        XCTAssertEqual(structure.statements.map(\.key), lemmas, "“Lemma 1(c) gives” under a display cites a part of Lemma 1.")
+        XCTAssertEqual(structure.proofs.map(\.statement), lemmas)
+        XCTAssertTrue(structure.proofs.allSatisfy(\.endsWithMark), "Every proof runs to its box.")
+
+        let second = try XCTUnwrap(structure.proof(of: lemmas[1]))
+        let text = try XCTUnwrap(document.page(at: second.end.pageIndex)?.string) as NSString
+        XCTAssertTrue(text.substring(to: second.end.location).hasSuffix("(ρ)."),
+                      "The box ends the short line it stands beside, not the line above that PDFKit reads as tall as both.")
+
+        for proof in structure.proofs {
+            let page = try XCTUnwrap(document.page(at: proof.start.pageIndex))
+            let head = try XCTUnwrap(PageTextMap.bounds(of: proof.start.location, on: page))
+            let first = try XCTUnwrap(proof.regions.first?.region.rect)
+            XCTAssertTrue(first.contains(CGPoint(x: head.midX, y: head.midY)), "\(proof.statement?.title ?? ""): the fold control's panel holds “Proof”.")
+            XCTAssertLessThan(first.maxY - head.maxY, 4, "\(proof.statement?.title ?? ""): pieces of the statement's display read after “Proof” stay out: \(first)")
+        }
+
+        // Panels hold their proof's box, and no panel reaches another proof's, a statement's head or the page number.
+        for pageIndex in 0..<document.pageCount {
+            let page = try XCTUnwrap(document.page(at: pageIndex))
+            let panels = structure.proofs.map { proof in proof.regions.filter { $0.pageIndex == pageIndex }.map(\.region.rect) }
+            for box in RuleMarks.endOfProofBoxes(on: page) {
+                XCTAssertTrue(panels.joined().contains { $0.contains(box) }, "Page \(pageIndex + 1): the box at \(box) is folded with its proof.")
+            }
+            for (index, mine) in panels.enumerated() {
+                for theirs in panels[(index + 1)...].joined() {
+                    for rect in mine { XCTAssertFalse(rect.insetBy(dx: 0, dy: 1.5).intersects(theirs), "Page \(pageIndex + 1): \(rect) overlaps \(theirs).") }
+                }
+            }
+            let heads = analysis.definitions.filter { $0.pageIndex == pageIndex && $0.key.kind == .theorem }.map(\.anchor.rect)
+            let string = try XCTUnwrap(page.string) as NSString
+            let folio = try XCTUnwrap(PageTextMap.bounds(of: string.length - 1, on: page))
+            XCTAssertEqual(string.substring(from: string.length - 1), "\(pageIndex + 1)")
+            for rect in panels.joined() {
+                XCTAssertFalse(heads.contains { rect.insetBy(dx: 0, dy: 1.5).intersects($0) }, "Page \(pageIndex + 1): \(rect) covers a statement's head.")
+                XCTAssertFalse(rect.intersects(folio), "Page \(pageIndex + 1): \(rect) covers the page number.")
+            }
         }
     }
 
