@@ -76,8 +76,8 @@ final class EditorDropTests: XCTestCase {
             let mainScale = main.scaleFactor
             side.go(to: try XCTUnwrap(side.document?.page(at: 4)))
             side.scaleFactor = 0.73
-            // The side editor writes its place once the scrolling stops (0.35 s).
-            try await fixture.settle(600)
+            // The side editor writes its place 0.35 s after its view last moved.
+            try await fixture.wait { abs((store.split?.scale ?? 0) - 0.73) < 0.001 }
             XCTAssertTrue(main.currentPage === mainPage, "Navigating the second view must keep the first view's page.")
             XCTAssertEqual(main.scaleFactor, mainScale, accuracy: 0.001)
             XCTAssertEqual(store.split?.scale ?? 0, 0.73, accuracy: 0.001)
@@ -101,6 +101,37 @@ final class EditorDropTests: XCTestCase {
     }
 
     @MainActor
+    func testSidePDFKeepsItsPlaceWhenAnotherPDFTakesItsViewAtOnce() async throws {
+        let previousStyle = ThemeManager.shared.style
+        defer { ThemeManager.shared.style = previousStyle }
+        ThemeManager.shared.style = .vscode
+        let fixture = try WorkbenchFixture(hosted: true)
+        defer { fixture.close() }
+        let store = fixture.store
+        store.mainWindow = fixture.window
+        store.open(fixture.book)
+        try await fixture.settle(300)
+        let bookID = try XCTUnwrap(store.workspace?.id)
+        XCTAssertTrue(store.openEditorDrop("lemma-book:\(bookID)", toSide: true))
+        try await fixture.settle(300)
+        let side = try XCTUnwrap(secondaryView(in: fixture.window.contentView!))
+        let sideID = try XCTUnwrap(store.activeSideEditorID)
+        side.go(to: try XCTUnwrap(side.document?.page(at: 4)))
+        side.scaleFactor = 0.73
+        // Another PDF takes the view before the 0.35 s after which the side editor writes its place.
+        XCTAssertTrue(store.openEditorDrop(fixture.paper.absoluteString, toSide: true))
+        try await fixture.settle(150)
+        XCTAssertEqual(store.split?.title, "Paper")
+        store.activateSideEditor(sideID)
+        try await fixture.settle(150)
+        XCTAssertEqual(store.split?.scale ?? 0, 0.73, accuracy: 0.001, "The place is written when its tab is left.")
+        XCTAssertGreaterThan(store.split?.pageIndex ?? 0, 2)
+        let returned = try XCTUnwrap(secondaryView(in: fixture.window.contentView!))
+        XCTAssertEqual(returned.scaleFactor, 0.73, accuracy: 0.001)
+        XCTAssertEqual(returned.document?.index(for: try XCTUnwrap(returned.currentDestination?.page)), store.split?.pageIndex)
+    }
+
+    @MainActor
     func testUnopenedLibraryPDFLoadsBesideShorterBookAndRestoresItsOwnViewport() async throws {
         let previousStyle = ThemeManager.shared.style
         defer { ThemeManager.shared.style = previousStyle }
@@ -119,8 +150,8 @@ final class EditorDropTests: XCTestCase {
         let side = try XCTUnwrap(secondaryView(in: fixture.window.contentView!))
         side.scaleFactor = 0.64
         side.go(to: try XCTUnwrap(side.document?.page(at: 4)))
-        // The side editor writes its place once the scrolling stops (0.35 s).
-        try await fixture.settle(600)
+        // The side editor writes its place 0.35 s after its view last moved.
+        try await fixture.wait { abs((store.split?.scale ?? 0) - 0.64) < 0.001 }
         let saved = try XCTUnwrap(store.split)
         XCTAssertGreaterThan(saved.pageIndex, 1, "The side PDF is on a page the short main PDF does not have.")
         store.flush()

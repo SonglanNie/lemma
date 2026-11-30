@@ -308,6 +308,15 @@ final class WorkbenchFixture {
         store.reader.view?.layoutDocumentView()
     }
 
+    /// Waits for something the app does after a delay of its own, such as writing a side editor's place once its view
+    /// stops moving. A fixed wait fails on a busy machine, where the delay starts late; the assertions that follow
+    /// report a condition that never held.
+    func wait(seconds: TimeInterval = 10, until condition: () -> Bool) async throws {
+        let deadline = Date.now.addingTimeInterval(seconds)
+        while !condition(), Date.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
     func waitForAnalysis(timeout: TimeInterval = 30) async throws {
         let deadline = Date.now.addingTimeInterval(timeout)
         while store.analysis?.analysis == nil, Date.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
