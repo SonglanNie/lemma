@@ -99,17 +99,18 @@ struct SecondaryPDFSurface: NSViewRepresentable {
 
     func updateNSView(_ view: SecondaryPDFView, context: Context) {
         view.setPageGap(pageGap, side: 8)
-        if view.document !== document { view.document = document; view.shownID = nil }
+        if view.document !== document || view.shownID != state.id {
+            // The place reached in the side tab being left is written before the view shows the next one, while the view
+            // still has that tab's document and identifier: without them the place cannot be read or attributed.
+            context.coordinator.flushPendingSave(view)
+            if view.document !== document { view.document = document }
+            view.show(state)
+        }
         let canvas = Self.canvas
         if view.backgroundColor != canvas { view.backgroundColor = canvas }
         if view.pageThemeRevision != pageThemeRevision {
             view.pageThemeRevision = pageThemeRevision
             view.redrawPages()
-        }
-        if view.shownID != state.id {
-            // The place reached in the side tab being left is written before the view shows the next one.
-            context.coordinator.flushPendingSave(view)
-            view.show(state)
         }
         floatBoxes(from: view)
     }
