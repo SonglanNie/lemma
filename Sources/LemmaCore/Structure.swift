@@ -149,8 +149,13 @@ public enum StructureAnalyzer {
         }
         for pageIndex in proofPages.sorted() where pageIndex < document.pageCount {
             guard let page = document.page(at: pageIndex) else { continue }
-            for box in RuleMarks.endOfProofBoxes(on: page) {
-                if let location = characterBefore(box, on: page) { marks.append(TextPoint(pageIndex: pageIndex, location: location + 1)) }
+            let boxes = RuleMarks.endOfProofBoxes(on: page)
+            guard !boxes.isEmpty else { continue }
+            let map = PageTextMap(page: page), fragments = PageReferenceAnalyzer.fragments(on: page), pageBox = page.bounds(for: .cropBox)
+            for box in boxes {
+                if let location = characterBefore(box, in: map, fragments: fragments, page: pageBox) {
+                    marks.append(TextPoint(pageIndex: pageIndex, location: location + 1))
+                }
             }
         }
         marks.sort()
@@ -316,15 +321,29 @@ public enum StructureAnalyzer {
     }
 
     /// The text offset of the last character of the line that a mark ends (amsthm pushes the box to the right margin).
-    /// A mark alone on its row ends the display above it, whose pieces PDFKit may read out of order: the last of them.
-    static func characterBefore(_ box: CGRect, on page: PDFPage) -> Int? {
-        let map = PageTextMap(page: page)
+    /// A mark alone on its row ends the line or display above it, whose pieces PDFKit may read out of order: the last of
+    /// them. Only lines in the box's text column count: on a two-column page, the first column's line level with a box
+    /// alone on its row in the second is not the line the box ends. A line is in another column when a gutter lies
+    /// between it and the box: the column found at the line's position and the one found at the box's, both near the
+    /// box's height, do not overlap. The box's column alone would not do, since an aligned display can put the column's
+    /// left edge well inside the text of a single-column page.
+    ///
+    /// The box's column is found at its left edge, since the box is flush with the column's right edge, where the gutter
+    /// search can place the gutter a little inside the column. When the lines near the box are displays and a short last
+    /// line, the search can also place a gutter left of the box, so that the column found for the box starts after it.
+    /// The box's column is then unknown, and every line counts.
+    static func characterBefore(_ box: CGRect, in map: PageTextMap, fragments: [LayoutFragment], page: CGRect) -> Int? {
+        let column = ReferenceLayout.column(containing: box.minX, near: box.midY, fragments: fragments, page: page)
+        func inColumn(_ line: PageTextMap.Line) -> Bool {
+            column.lowerBound > box.minX
+                || column.overlaps(ReferenceLayout.column(containing: line.rect.midX, near: box.midY, fragments: fragments, page: page))
+        }
         let line = map.lines.filter { line in
             let overlap = min(line.rect.maxY, box.maxY) - max(line.rect.minY, box.minY)
-            return overlap > box.height * 0.3 && line.rect.minX < box.minX
+            return overlap > box.height * 0.3 && line.rect.minX < box.minX && inColumn(line)
         }.max { $0.rect.maxX < $1.rect.maxX }
         if let line { return line.range.upperBound - 1 }
-        return map.lines.filter { RuleMarks.isJustAbove($0.rect, box) }.map { $0.range.upperBound - 1 }.max()
+        return map.lines.filter { RuleMarks.isJustAbove($0.rect, box) && inColumn($0) }.map { $0.range.upperBound - 1 }.max()
     }
 }
 
