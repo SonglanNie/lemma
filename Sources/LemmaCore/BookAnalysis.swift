@@ -38,7 +38,7 @@ public struct CitationRecord: Codable, Equatable, Sendable {
 /// defined and cited, the back-of-book index and the reference list. Stored per document beside its search index.
 public struct BookAnalysis: Codable, Sendable {
     /// Bump when the analysis changes, so books are read again.
-    public static let currentVersion = 11
+    public static let currentVersion = 12
     public var version = BookAnalysis.currentVersion
     public var pageCount: Int
     public var numbering: PageNumbering?
@@ -352,17 +352,24 @@ public enum BookAnalyzer {
     /// Numbers at either end of the topmost and bottommost rows of a page: its running head or footer.
     /// Rows are judged against the page's own lines, so large top margins and tall heads are read as well.
     static func runningHeadCandidates(_ lines: [LayoutFragment], pageIndex: Int, box: CGRect) -> [(PageNumbering.Candidate, band: Int, y: Int)] {
+        pageNumberLines(lines, box: box).map { item in
+            (PageNumbering.Candidate(pageIndex: pageIndex, value: item.value, style: item.style), item.isTop ? 0 : 1, Int((item.line.bounds.midY / 3).rounded()))
+        }
+    }
+
+    /// The lines of a page's top or bottom row that read as its page number, alone or at either end of a running head.
+    static func pageNumberLines(_ lines: [LayoutFragment], box: CGRect) -> [(line: LayoutFragment, value: Int, style: PageNumbering.Style, isTop: Bool)] {
         guard !lines.isEmpty else { return [] }
         let heights = lines.map(\.bounds.height).sorted()
         let typical = max(6, heights[heights.count / 2])
         let top = lines.map(\.bounds.maxY).max()!, bottom = lines.map(\.bounds.minY).min()!
-        var result: [(PageNumbering.Candidate, band: Int, y: Int)] = []
+        var result: [(line: LayoutFragment, value: Int, style: PageNumbering.Style, isTop: Bool)] = []
         for line in lines where line.bounds.height < max(16, typical * 1.9) {
             let isTop = line.bounds.maxY >= top - 3 && line.bounds.minY >= box.minY + box.height * 0.75
             let isBottom = line.bounds.minY <= bottom + 3 && line.bounds.maxY <= box.minY + box.height * 0.2
             guard isTop || isBottom, !line.text.contains("This is page"),
                   let value = PageNumbering.candidateValue(inLine: line.text.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
-            result.append((PageNumbering.Candidate(pageIndex: pageIndex, value: value.value, style: value.style), isTop ? 0 : 1, Int((line.bounds.midY / 3).rounded())))
+            result.append((line, value.value, value.style, isTop))
         }
         return result
     }

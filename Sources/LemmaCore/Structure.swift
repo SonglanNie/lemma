@@ -142,7 +142,9 @@ public enum StructureAnalyzer {
         func nextStop(after point: TextPoint) -> TextPoint? { stops.first { $0 > point } }
         let documentEnd = TextPoint(pageIndex: texts.count, location: 0)
 
-        // Proof ends drawn as rules (amsthm's open box) rather than as a glyph, on every page a proof can reach.
+        // Proof ends drawn as rules (amsthm's open box) rather than as a glyph, on every page a proof can reach, and where
+        // each box stands.
+        var boxes: [TextPoint: CGRect] = [:]
         var proofPages = Set<Int>()
         for start in proofStarts {
             proofPages.formUnion(start.point.pageIndex...(nextStop(after: start.point) ?? documentEnd).pageIndex)
@@ -150,7 +152,10 @@ public enum StructureAnalyzer {
         for pageIndex in proofPages.sorted() where pageIndex < document.pageCount {
             guard let page = document.page(at: pageIndex) else { continue }
             for box in RuleMarks.endOfProofBoxes(on: page) {
-                if let location = characterBefore(box, on: page) { marks.append(TextPoint(pageIndex: pageIndex, location: location + 1)) }
+                if let location = characterBefore(box, on: page) {
+                    let point = TextPoint(pageIndex: pageIndex, location: location + 1)
+                    marks.append(point); boxes[point] = box
+                }
             }
         }
         marks.sort()
@@ -171,7 +176,11 @@ public enum StructureAnalyzer {
             let mark = marks.first { $0 > start.point && $0 <= (statement == nil ? limit : stop) }
             var end = mark ?? limit
             if end.pageIndex >= texts.count { end = TextPoint(pageIndex: texts.count - 1, location: (texts.last as NSString?)?.length ?? 0) }
-            let (regions, lines) = self.regions(from: start.point, to: end, in: document, texts: texts)
+            // Where the mark stands: a box's own rectangle, or the glyph that ends the text.
+            let markRect = mark.flatMap { mark in
+                boxes[mark] ?? document.page(at: mark.pageIndex).flatMap { PageTextMap.bounds(of: mark.location - 1, on: $0) }
+            }
+            let (regions, lines) = self.regions(from: start.point, to: end, mark: markRect, before: stop, in: document, texts: texts)
             structure.proofs.append(ProofBlock(id: index, statement: statement, start: start.point, end: end, endsWithMark: mark != nil,
                                                regions: regions, lineCount: lines))
         }
@@ -245,42 +254,153 @@ public enum StructureAnalyzer {
         return nil
     }
 
-    /// One rectangle per page and column covering the text from `start` to `end`, and the number of lines.
-    static func regions(from start: TextPoint, to end: TextPoint, in document: PDFDocument, texts: [String]) -> ([PageRect], Int) {
+    /// One rectangle per page and text column covering the text from `start` to `end`, and the number of lines. The
+    /// first rectangle holds the proof's head, where the fold control goes; the rest follow left column first.
+    ///
+    /// PDFKit's text order is not always the reading order: it can put a few pieces of a display at the start or the end
+    /// of a page's text, far from where they stand. Those pieces fall inside the range of a proof that opens or closes on
+    /// that page, though they belong to the lines before or after it. PDFKit can also report a line far taller than it is,
+    /// reaching into the line below. So the page's geometry bounds the text range: in the head's column nothing above the
+    /// head's line is the proof's, and in the end's column nothing below the row of `mark`, the end mark on the last page,
+    /// or at or below `stop`, the statement or heading after the proof. The mark is placed by its own rectangle, since the
+    /// text before it can be a stray piece too.
+    static func regions(from start: TextPoint, to end: TextPoint, mark: CGRect?, before stop: TextPoint, in document: PDFDocument,
+                        texts: [String]) -> ([PageRect], Int) {
         var result: [PageRect] = []
         var lines = 0
         guard start.pageIndex <= end.pageIndex else { return ([], 0) }
         for pageIndex in start.pageIndex...end.pageIndex {
             guard let page = document.page(at: pageIndex), texts.indices.contains(pageIndex) else { continue }
-            let length = (texts[pageIndex] as NSString).length
+            let string = texts[pageIndex] as NSString
             let lower = pageIndex == start.pageIndex ? start.location : 0
-            let upper = pageIndex == end.pageIndex ? min(end.location, length) : length
+            let upper = pageIndex == end.pageIndex ? min(end.location, string.length) : string.length
             guard upper > lower, let selection = page.selection(for: NSRange(location: lower, length: upper - lower)) else { continue }
             let box = page.bounds(for: .cropBox)
+            let fragments = PageReferenceAnalyzer.fragments(on: page)
+            // A page turned a quarter (a slide set sideways) has its lines running up the page, so it has no rows across it:
+            // no running head to drop, and no top or bottom to cut at.
+            let upright = page.rotation % 180 == 0
             // Running heads and footers can sit inside the range when a proof turns the page.
-            let rects = selection.selectionsByLine().map { $0.bounds(for: page) }
-                .filter { !$0.isNull && !$0.isEmpty && LayoutFragment.isSane($0) && $0.minY > box.minY + 36 && $0.maxY < box.maxY - 36 }
+            let runningRows = upright ? runningHeadRows(in: fragments, page: box) : []
+            func inBody(_ rect: CGRect) -> Bool {
+                !rect.isNull && !rect.isEmpty && LayoutFragment.isSane(rect) && rect.minY > box.minY + 36 && rect.maxY < box.maxY - 36
+                    && !runningRows.contains { $0.contains(rect.midY) }
+            }
+            let rects = selection.selectionsByLine().map { $0.bounds(for: page) }.filter(inBody)
             guard !rects.isEmpty else { continue }
-            lines += rects.count
-            // Columns: rectangles whose horizontal centres sit on either side of a gap.
-            let sorted = rects.sorted { $0.midX < $1.midX }
-            var groups: [[CGRect]] = []
-            var groupMaxX = -CGFloat.infinity
-            for rect in sorted {
-                if !groups.isEmpty, rect.minX < groupMaxX - 4 {
-                    groups[groups.count - 1].append(rect)
-                } else {
-                    groups.append([rect])
-                    groupMaxX = rect.maxX
+            func column(of rect: CGRect) -> ClosedRange<CGFloat> {
+                ReferenceLayout.column(containing: rect.midX, near: rect.midY, fragments: fragments, page: box)
+            }
+            let placed = rects.map { (rect: $0, column: column(of: $0)) }
+            // Where the proof opens and closes on this page, each with the column it sits in. The head's line reaches a little
+            // above its first letter, for a fraction or an exponent, but not a line's height.
+            var head: (top: CGFloat, column: ClosedRange<CGFloat>)?
+            if upright, pageIndex == start.pageIndex, let rect = PageTextMap.bounds(of: start.location, on: page) {
+                let column = column(of: rect)
+                let line = row(around: rect, among: placed.filter { $0.column.overlaps(column) }.map(\.rect))
+                head = (min(line.maxY, rect.maxY + rect.height * 0.6), column)
+            }
+            var closes: [(bottom: CGFloat, column: ClosedRange<CGFloat>)] = []
+            if upright, let mark, pageIndex == end.pageIndex {
+                let column = column(of: mark)
+                closes.append((row(around: mark, among: placed.filter { $0.column.overlaps(column) }.map(\.rect)).minY, column))
+            }
+            if upright, stop.pageIndex == pageIndex, stop.location < string.length, let rect = PageTextMap.bounds(of: stop.location, on: page) {
+                closes.append((rect.maxY, column(of: rect)))
+            }
+            // Columns are the page's own, split at an empty gutter. PDFKit reads a display in pieces, and an equation
+            // number or an item's label stands apart from its line: each piece belongs to the column it sits in, so they
+            // fold with the lines around them. A line set sideways up the margin, such as arXiv's stamp or a publisher's
+            // download notice, can fall inside the range but is not the proof's.
+            // The end mark is the proof's too, alone on its row as amsthm sets it after a display, unless it lies in the margin
+            // with the running heads, as a slide's navigation bar does.
+            let closing = mark.flatMap { pageIndex == end.pageIndex && inBody($0) ? (rect: $0, column: column(of: $0)) : nil }
+            var columns: [(extent: ClosedRange<CGFloat>, rects: [CGRect])] = []
+            for (var rect, range, isMark) in placed.map({ ($0.rect, $0.column, false) }) + (closing.map { [($0.rect, $0.column, true)] } ?? []) {
+                if rect.height > max(rect.width * 3, 200), rect.maxX < range.lowerBound || rect.minX > range.upperBound { continue }
+                let top = head.flatMap { range.overlaps($0.column) ? $0.top : nil } ?? .infinity
+                let bottom = closes.filter { range.overlaps($0.column) }.map(\.bottom).max() ?? -.infinity
+                guard rect.midY <= top, rect.midY >= bottom else { continue }
+                let clippedTop = min(rect.maxY, top), clippedBottom = max(rect.minY, bottom)
+                guard clippedTop > clippedBottom else { continue }
+                rect = CGRect(x: rect.minX, y: clippedBottom, width: rect.width, height: clippedTop - clippedBottom)
+                if !isMark { lines += 1 }
+                var extent = min(range.lowerBound, rect.minX)...max(range.upperBound, rect.maxX), members = [rect]
+                // The column found near one line can differ a little from the one found near another, and a piece can
+                // reach across two: everything that overlaps is one column.
+                while let index = columns.firstIndex(where: { $0.extent.overlaps(extent) }) {
+                    let other = columns.remove(at: index)
+                    extent = min(extent.lowerBound, other.extent.lowerBound)...max(extent.upperBound, other.extent.upperBound)
+                    members += other.rects
                 }
-                groupMaxX = max(groupMaxX, rect.maxX)
+                columns.append((extent, members))
             }
-            for group in groups {
-                let union = group.dropFirst().reduce(group[0]) { $0.union($1) }.insetBy(dx: -3, dy: -1.5)
-                result.append(PageRect(pageIndex: pageIndex, region: PageRegion(union)))
+            var parts = columns.sorted { $0.extent.lowerBound < $1.extent.lowerBound }.flatMap { bodies(of: $0.rects) }
+            // The proof's head comes first: a side column left of the main text is not where the proof starts.
+            if let head = pageIndex == start.pageIndex ? PageTextMap.bounds(of: start.location, on: page) : nil,
+               let index = parts.firstIndex(where: { $0.contains(CGPoint(x: head.midX, y: head.midY)) }) {
+                parts.insert(parts.remove(at: index), at: 0)
             }
+            result += parts.map { PageRect(pageIndex: pageIndex, region: PageRegion($0.insetBy(dx: -3, dy: -1.5))) }
         }
         return (result, lines)
+    }
+
+    /// The row a character or mark sits in, grown by the pieces that share its height: a display's limits and fractions hang
+    /// below its baseline, and they end with it.
+    static func row(around rect: CGRect, among rects: [CGRect]) -> CGRect {
+        var row = rect, rest = rects, grown = true
+        while grown {
+            grown = false
+            rest.removeAll { piece in
+                let overlap = min(row.maxY, piece.maxY) - max(row.minY, piece.minY)
+                guard overlap > 0.3 * min(row.height, piece.height) else { return false }
+                row = row.union(piece); grown = true
+                return true
+            }
+        }
+        return row
+    }
+
+    /// The heights of a page's running head and foot: the top or bottom row holding the page number, set apart from the
+    /// text by at least 6 pt, or a number alone and centered on its row. The text's last line can end in a number too, but
+    /// it stands at line spacing from the rest. PDFKit reports a display's pieces far taller than their glyphs, so a page
+    /// number under a display can seem to touch it.
+    static func runningHeadRows(in fragments: [LayoutFragment], page: CGRect) -> [ClosedRange<CGFloat>] {
+        BookAnalyzer.pageNumberLines(fragments, box: page).compactMap { item in
+            let number = item.line.bounds
+            let row = fragments.map(\.bounds).filter { min($0.maxY, number.maxY) - max($0.minY, number.minY) > 0.5 * min($0.height, number.height) }
+            let rest = fragments.map(\.bounds).filter { piece in !row.contains(piece) }
+            let band = row.reduce(number) { $0.union($1) }
+            let gap = item.isTop ? rest.map { band.minY - $0.maxY }.min() : rest.map { $0.minY - band.maxY }.min()
+            let alone = row.count == 1 && abs(number.midX - page.midX) < 20
+            guard (gap ?? .infinity) >= 6 || alone else { return nil }
+            return band.minY...band.maxY
+        }
+    }
+
+    /// One column's lines, split where an empty strip runs from top to bottom between two bodies of text, as between a
+    /// textbook's side column and its main text, which the page's gutter search, made for two equal columns, misses. A
+    /// body has at least three lines of some width; a display's pieces, an equation number or an item's label never do,
+    /// and they join the nearest body. Left first.
+    static func bodies(of rects: [CGRect]) -> [CGRect] {
+        var strips: [[CGRect]] = []
+        var right = -CGFloat.infinity
+        for rect in rects.sorted(by: { $0.minX < $1.minX }) {
+            if strips.isEmpty || rect.minX > right + 1 { strips.append([rect]) } else { strips[strips.count - 1].append(rect) }
+            right = max(right, rect.maxX)
+        }
+        let union = { (rects: [CGRect]) in rects.dropFirst().reduce(rects[0]) { $0.union($1) } }
+        let isBody = { (rects: [CGRect]) in rects.filter { $0.width >= 60 }.count >= 3 }
+        var bodies = strips.filter(isBody).map(union)
+        guard bodies.count > 1 else { return [union(rects)] }
+        for strip in strips where !isBody(strip) {
+            let piece = union(strip)
+            let gap = { (body: CGRect) in max(0, body.minX - piece.maxX, piece.minX - body.maxX) }
+            let nearest = bodies.indices.min { gap(bodies[$0]) < gap(bodies[$1]) }!
+            bodies[nearest] = bodies[nearest].union(piece)
+        }
+        return bodies
     }
 
     /// The text offset of the last character of the line that a mark ends (amsthm pushes the box to the right margin).
