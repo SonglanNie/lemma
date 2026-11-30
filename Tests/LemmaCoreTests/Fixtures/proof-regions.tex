@@ -1,0 +1,58 @@
+% Fixture: proofs whose lines PDFKit reads in pieces that stand apart: numbered displays, item labels, a page that holds
+% only the proof's last display, and a proof that runs from one column of a two-column page into the other.
+% Compile with: tectonic proof-regions.tex
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage[margin=0.9in]{geometry}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newcommand{\filler}{The argument continues by expanding each term and collecting the powers of the step size, which
+leaves a sum whose coefficients are bounded uniformly in the parameters. Every estimate below uses only the bound
+stated at the start of the proof, so the constants do not depend on the stiff part of the problem.\par}
+\begin{document}
+
+\section{Order conditions}
+We work with a family of bounded operators and with a step size that is smaller than one throughout.
+
+\begin{theorem}\label{thm:pieces}
+The scheme has order three when the conditions below hold.
+\end{theorem}
+\begin{proof}
+We check the conditions one at a time.
+\begin{enumerate}
+\item[(i)] The first condition holds by construction.
+\item[(ii)] The second follows from the first.
+\item[(iii)] The third needs the bound on the resolvent.
+\end{enumerate}
+\filler
+Expanding the stages gives
+\begin{equation}
+y_1 = y_0 + h \sum_{i=1}^{s} b_i \, k_i + \mathcal{O}(h^4),
+\end{equation}
+and the local error is
+\begin{equation}
+e = \sum_{i,j} b_i \, a_{ij} \, c_j - \frac{1}{6}.
+\end{equation}
+\filler\filler\filler\filler\filler\filler\filler\filler\filler\filler\filler
+Finally, the last condition reads
+\newpage
+\[ \sum_{i} b_i \, c_i^2 \;=\; \frac{1}{3} \;=\; \int_0^1 3 t^2 \, dt \;\cdot\; \frac{1}{3} \qquad \text{for all } s. \qedhere \]
+\end{proof}
+
+The sentence after this proof does not belong to it.
+
+\twocolumn
+\section{Two columns}
+A two-column page sets a proof in both of its columns when the proof starts low in the first one.
+\filler\filler\filler\filler\filler
+
+\begin{lemma}\label{lem:columns}
+The resolvent is bounded by a constant that does not depend on the step size.
+\end{lemma}
+\begin{proof}
+\filler\filler\filler\filler\filler\filler
+\end{proof}
+
+The text after the proof continues in the second column.
+
+\end{document}
