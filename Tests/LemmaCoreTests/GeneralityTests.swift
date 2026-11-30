@@ -85,6 +85,14 @@ final class GeneralityTests: XCTestCase {
         XCTAssertEqual(twoColumns.count, 2, "A proof in both columns of a page folds each column apart: \(twoColumns)")
         if twoColumns.count == 2 { XCTAssertLessThan(twoColumns[0].maxX, twoColumns[1].minX, "The left column comes first.") }
 
+        // amsthm's box sits alone on its row at the second column's right edge, level with a line of the first column.
+        let text = (document.page(at: lemma.start.pageIndex)?.string ?? "") as NSString
+        let lastLine = text.range(of: "part of the problem.", options: .backwards), following = text.range(of: "The text after the proof continues")
+        XCTAssertNotEqual(lastLine.location, NSNotFound); XCTAssertNotEqual(following.location, NSNotFound)
+        XCTAssertTrue(lemma.endsWithMark, "The box in the second column ends Lemma 2's proof.")
+        XCTAssertEqual(lemma.end, TextPoint(pageIndex: lemma.start.pageIndex, location: lastLine.upperBound), "The proof ends with its last line.")
+        XCTAssertLessThan(lemma.end, TextPoint(pageIndex: lemma.start.pageIndex, location: following.location), "The text after the proof is not part of it.")
+
         for proof in [theorem, lemma] {
             let page = try XCTUnwrap(document.page(at: proof.start.pageIndex))
             let head = try XCTUnwrap(PageTextMap.bounds(of: proof.start.location, on: page))
