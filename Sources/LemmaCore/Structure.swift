@@ -245,7 +245,8 @@ public enum StructureAnalyzer {
         return nil
     }
 
-    /// One rectangle per page and column covering the text from `start` to `end`, and the number of lines.
+    /// One rectangle per page and text column covering the text from `start` to `end`, left column first, and the number
+    /// of lines.
     static func regions(from start: TextPoint, to end: TextPoint, in document: PDFDocument, texts: [String]) -> ([PageRect], Int) {
         var result: [PageRect] = []
         var lines = 0
@@ -261,26 +262,57 @@ public enum StructureAnalyzer {
             let rects = selection.selectionsByLine().map { $0.bounds(for: page) }
                 .filter { !$0.isNull && !$0.isEmpty && LayoutFragment.isSane($0) && $0.minY > box.minY + 36 && $0.maxY < box.maxY - 36 }
             guard !rects.isEmpty else { continue }
-            lines += rects.count
-            // Columns: rectangles whose horizontal centres sit on either side of a gap.
-            let sorted = rects.sorted { $0.midX < $1.midX }
-            var groups: [[CGRect]] = []
-            var groupMaxX = -CGFloat.infinity
-            for rect in sorted {
-                if !groups.isEmpty, rect.minX < groupMaxX - 4 {
-                    groups[groups.count - 1].append(rect)
-                } else {
-                    groups.append([rect])
-                    groupMaxX = rect.maxX
+            // Columns are the page's own, split at an empty gutter. PDFKit reads a display in pieces, and an equation
+            // number or an item's label stands apart from its line: each piece belongs to the column it sits in, so they
+            // fold with the lines around them. A line set sideways up the margin, such as arXiv's stamp or a publisher's
+            // download notice, can fall inside the range but is not the proof's.
+            let fragments = PageReferenceAnalyzer.fragments(on: page)
+            var columns: [(extent: ClosedRange<CGFloat>, rects: [CGRect])] = []
+            for rect in rects {
+                let range = ReferenceLayout.column(containing: rect.midX, near: rect.midY, fragments: fragments, page: box)
+                if rect.height > max(rect.width * 3, 200), rect.maxX < range.lowerBound || rect.minX > range.upperBound { continue }
+                lines += 1
+                var extent = min(range.lowerBound, rect.minX)...max(range.upperBound, rect.maxX), members = [rect]
+                // The column found near one line can differ a little from the one found near another, and a piece can
+                // reach across two: everything that overlaps is one column.
+                while let index = columns.firstIndex(where: { $0.extent.overlaps(extent) }) {
+                    let other = columns.remove(at: index)
+                    extent = min(extent.lowerBound, other.extent.lowerBound)...max(extent.upperBound, other.extent.upperBound)
+                    members += other.rects
                 }
-                groupMaxX = max(groupMaxX, rect.maxX)
+                columns.append((extent, members))
             }
-            for group in groups {
-                let union = group.dropFirst().reduce(group[0]) { $0.union($1) }.insetBy(dx: -3, dy: -1.5)
-                result.append(PageRect(pageIndex: pageIndex, region: PageRegion(union)))
+            for column in columns.sorted(by: { $0.extent.lowerBound < $1.extent.lowerBound }) {
+                for part in bodies(of: column.rects) {
+                    result.append(PageRect(pageIndex: pageIndex, region: PageRegion(part.insetBy(dx: -3, dy: -1.5))))
+                }
             }
         }
         return (result, lines)
+    }
+
+    /// One column's lines, split where an empty strip runs from top to bottom between two bodies of text, as between a
+    /// textbook's side column and its main text, which the page's gutter search, made for two equal columns, misses. A
+    /// body has at least three lines of some width; a display's pieces, an equation number or an item's label never do,
+    /// and they join the nearest body. Left first.
+    static func bodies(of rects: [CGRect]) -> [CGRect] {
+        var strips: [[CGRect]] = []
+        var right = -CGFloat.infinity
+        for rect in rects.sorted(by: { $0.minX < $1.minX }) {
+            if strips.isEmpty || rect.minX > right + 1 { strips.append([rect]) } else { strips[strips.count - 1].append(rect) }
+            right = max(right, rect.maxX)
+        }
+        let union = { (rects: [CGRect]) in rects.dropFirst().reduce(rects[0]) { $0.union($1) } }
+        let isBody = { (rects: [CGRect]) in rects.filter { $0.width >= 60 }.count >= 3 }
+        var bodies = strips.filter(isBody).map(union)
+        guard bodies.count > 1 else { return [union(rects)] }
+        for strip in strips where !isBody(strip) {
+            let piece = union(strip)
+            let gap = { (body: CGRect) in max(0, body.minX - piece.maxX, piece.minX - body.maxX) }
+            let nearest = bodies.indices.min { gap(bodies[$0]) < gap(bodies[$1]) }!
+            bodies[nearest] = bodies[nearest].union(piece)
+        }
+        return bodies
     }
 
     /// The text offset of the last character of the line that a mark ends (amsthm pushes the box to the right margin).
