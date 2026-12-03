@@ -76,7 +76,9 @@ final class LibraryGlossary {
                                   definitional: term.definitional))
             }
             for match in BookIndexSearch.find(trimmed, in: book.index, limit: 2) {
-                guard let first = match.entry.locators.first, let pageIndex = book.numbering?.pageIndex(forLabel: first.first) ?? Int(first.first).map({ $0 - 1 }) else { continue }
+                guard let first = match.entry.locators.first else { continue }
+                let printed = book.numbering.flatMap { $0.differsFromPhysical ? $0 : nil }
+                guard let pageIndex = printed.map({ $0.nearestPage(forLabel: first.first)?.pageIndex }) ?? Int(first.first).map({ $0 - 1 }) else { continue }
                 result.append(Hit(id: "\(book.id)-i-\(match.entry.id)", bookID: book.id, bookTitle: book.title, title: match.entry.title,
                                   detail: "Index: " + match.entry.locators.map(\.text).joined(separator: ", "), pageIndex: pageIndex, definitional: false))
             }

@@ -276,7 +276,7 @@ struct ClassicBreadcrumbBar: View {
             TextField("Page", text: $pageInput).frame(width: 40).multilineTextAlignment(.center).textFieldStyle(.roundedBorder).controlSize(.small)
                 .focused($pageFocused)
                 .onSubmit {
-                    if let index = store.pageIndex(forTyped: pageInput) { store.reader.goToPage(index + 1) }
+                    store.goToTypedPage(pageInput)
                     pageInput = store.printedLabel(for: store.reader.pageNumber - 1) ?? String(store.reader.pageNumber); pageFocused = false
                     // The keyboard goes back to the page just reached: clearing the focus binding leaves AppKit's field
                     // editor in place, and ⌘F or the arrow keys would still act on the field.

@@ -54,6 +54,42 @@ public struct PageNumbering: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// A page found for a printed label, and whether it is printed with exactly that label.
+    public struct Match: Equatable, Sendable {
+        public var pageIndex: Int
+        public var exact: Bool
+        public init(pageIndex: Int, exact: Bool) { self.pageIndex = pageIndex; self.exact = exact }
+    }
+
+    /// The physical page printed with `label`, or else the one printed with the closest number of the same style.
+    /// A scan often leaves out a blank page, so “510” may lie between printed pages 509 and 511: the closer one wins,
+    /// and on a tie the later one, where the next section usually starts. A number before the first printed page or
+    /// past the last goes to that page. Labels that are not numbers (“C1”) are reached only exactly.
+    public func nearestPage(forLabel label: String) -> Match? {
+        if let index = pageIndex(forLabel: label) { return Match(pageIndex: index, exact: true) }
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target: Int, style: Style
+        if let value = Int(trimmed) { (target, style) = (value, .arabic) }
+        else if let value = Self.romanValue(trimmed.lowercased()) { (target, style) = (value, .roman) }
+        else { return nil }
+        let pageCount = labels?.count ?? ((runs.map(\.lastPage).max() ?? -1) + 1)
+        var best: (pageIndex: Int, distance: Int, below: Int)?
+        for pageIndex in 0..<pageCount {
+            guard let printed = self.label(for: pageIndex), let value = Self.value(of: printed, style: style) else { continue }
+            let candidate = (pageIndex: pageIndex, distance: abs(value - target), below: value < target ? 1 : 0)
+            if let best, (best.distance, best.below) <= (candidate.distance, candidate.below) { continue }
+            best = candidate
+        }
+        return best.map { Match(pageIndex: $0.pageIndex, exact: false) }
+    }
+
+    private static func value(of label: String, style: Style) -> Int? {
+        switch style {
+        case .arabic: Int(label)
+        case .roman: romanValue(label.lowercased())
+        }
+    }
+
     /// Whether printed numbers differ from physical ones anywhere: otherwise showing both is noise.
     public var differsFromPhysical: Bool {
         if let labels { return labels.enumerated().contains { $0.element != String($0.offset + 1) } }

@@ -76,15 +76,16 @@ struct PaletteProvider {
     func explicit(_ query: String) -> [PaletteItem] {
         var items: [PaletteItem] = []
         let string = query as NSString, whole = NSRange(location: 0, length: string.length)
-        // “64:12”: page 64, line 12, as an editor's “file:line”.
+        // “64:12”: page 64, line 12, as an editor's “file:line”. A line number means nothing on a page standing in for another.
         if let colon = query.firstIndex(of: ":"), let line = Int(query[query.index(after: colon)...].trimmingCharacters(in: .whitespaces)), line >= 1,
-           let index = store.pageIndex(forTyped: String(query[..<colon])) {
+           let typed = store.typedPage(String(query[..<colon])), typed.missing == nil {
+            let index = typed.pageIndex
             let page = store.printedLabel(for: index) ?? String(index + 1)
             items.append(PaletteItem(id: "line-\(index)-\(line)", title: "Go to line \(line) of page \(page)", detail: "PDF page \(index + 1)", symbol: "text.line.first.and.arrowtriangle.forward",
                                      category: "Line", perform: { [store] in store.reader.goToLine(line - 1, onPage: index) }))
         }
-        if let index = store.pageIndex(forTyped: query), Int(query.filter(\.isNumber)) != nil || query.lowercased().hasPrefix("p") {
-            items.append(pageItem(index))
+        if let typed = store.typedPage(query), Int(query.filter(\.isNumber)) != nil || query.lowercased().hasPrefix("p") {
+            items.append(pageItem(typed))
         }
         if let match = Self.labelled.firstMatch(in: query, range: whole) {
             let word = string.substring(with: match.range(at: 1)).lowercased(), number = string.substring(with: match.range(at: 2))
@@ -133,10 +134,12 @@ struct PaletteProvider {
 
     // MARK: Item factories
 
-    private func pageItem(_ index: Int) -> PaletteItem {
-        let printed = store.printedLabel(for: index)
+    /// Going to a typed page; when the book has no such page, the title names the one that stands in and the detail says so.
+    private func pageItem(_ typed: StudyStore.TypedPage) -> PaletteItem {
+        let index = typed.pageIndex, printed = store.printedLabel(for: index)
+        let detail = [typed.missing.map { "No \($0)" }, printed != nil ? "PDF page \(index + 1)" : nil].compactMap { $0 }.joined(separator: " · ")
         return PaletteItem(id: "page-\(index)", title: printed.map { "Go to page \($0)" } ?? "Go to PDF page \(index + 1)",
-                           detail: printed != nil ? "PDF page \(index + 1)" : "", symbol: "doc.text", category: "Page",
+                           detail: detail, symbol: "doc.text", category: "Page",
                            perform: { [store] in store.reader.goToPage(index + 1) },
                            openToSide: { [store] in store.openToSide(page: index) })
     }
