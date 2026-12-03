@@ -40,6 +40,39 @@ final class BookAnalysisTests: XCTestCase {
         XCTAssertNil(PageNumbering.romanValue("vix"), "Non-canonical spellings are words, not page numbers.")
     }
 
+    func testAMissingPrintedPageLeadsToTheClosestOne() {
+        // A scanned book like Gilbarg–Trudinger's: a cover and a note before roman front matter without page ii,
+        // then arabic pages from physical page 6 with page 12 left out, and a back page the PDF labels 30.
+        let labels = ["C1", "N1", "i", "iii", "iv"] + (1...11).map(String.init) + (13...20).map(String.init) + ["30"]
+        let numbering = PageNumbering(runs: [], source: .pdfLabels, labels: labels)
+        func page(_ label: String) -> PageNumbering.Match? { numbering.nearestPage(forLabel: label) }
+        let physical = { (label: String) in labels.firstIndex(of: label)! }
+
+        XCTAssertEqual(page("11"), .init(pageIndex: physical("11"), exact: true))
+        XCTAssertEqual(page("C1"), .init(pageIndex: 0, exact: true), "A label that is not a number is reached exactly.")
+        XCTAssertEqual(page("12"), .init(pageIndex: physical("13"), exact: false),
+                       "Pages 11 and 13 are equally close to the missing 12: the later one wins, never physical page 12.")
+        XCTAssertEqual(page("24"), .init(pageIndex: physical("20"), exact: false), "The closer of 20 and 30 wins.")
+        XCTAssertEqual(page("26"), .init(pageIndex: physical("30"), exact: false))
+        XCTAssertEqual(page("0"), .init(pageIndex: physical("1"), exact: false), "A number before the first page goes to it.")
+        XCTAssertEqual(page("-4"), .init(pageIndex: physical("1"), exact: false))
+        XCTAssertEqual(page("600"), .init(pageIndex: physical("30"), exact: false), "A number past the last page goes to it.")
+        XCTAssertEqual(page("ii"), .init(pageIndex: physical("iii"), exact: false), "Roman numerals go to the closest roman page.")
+        XCTAssertEqual(page("xl"), .init(pageIndex: physical("iv"), exact: false))
+        XCTAssertNil(page("C2"), "A missing label that is not a number has no closest page.")
+        XCTAssertNil(page(""))
+
+        // Printed numbers from running heads: no roman pages, and a gap between two arabic runs.
+        let heads = PageNumbering(runs: [.init(firstPage: 0, lastPage: 9, offset: 0, style: .arabic),
+                                         .init(firstPage: 10, lastPage: 19, offset: -5, style: .arabic)])
+        XCTAssertEqual(heads.nearestPage(forLabel: "12"), .init(pageIndex: 9, exact: false), "Printed 10 is closer than 16.")
+        XCTAssertEqual(heads.nearestPage(forLabel: "13"), .init(pageIndex: 10, exact: false), "A tie between 10 and 16 goes to 16.")
+        XCTAssertEqual(heads.nearestPage(forLabel: "14"), .init(pageIndex: 10, exact: false), "Printed 16 is closer than 10.")
+        XCTAssertEqual(heads.nearestPage(forLabel: "99"), .init(pageIndex: 19, exact: false))
+        XCTAssertNil(heads.nearestPage(forLabel: "xiv"), "A book without roman pages has no closest one.")
+        XCTAssertNil(PageNumbering(runs: []).nearestPage(forLabel: "3"))
+    }
+
     func testBackOfBookIndexUsesIndentation() {
         // Two columns; subentries one step in, turned-over lines two steps in.
         func line(_ text: String, _ x: CGFloat, _ y: CGFloat, page: Int = 0) -> PageLine {

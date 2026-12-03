@@ -118,21 +118,55 @@ extension StudyStore {
         "p. \(printedLabel(for: pageIndex) ?? String(pageIndex + 1))"
     }
 
-    /// The physical page for a number the reader typed: a printed page when the book has its own numbering,
-    /// or a PDF page when written “pdf 31”.
-    func pageIndex(forTyped text: String) -> Int? {
+    /// The numbering `printedLabel(for:)` shows: the book analysis's, or until it is ready the PDF's own labels.
+    /// Nil when the book's printed numbers are the PDF's page numbers.
+    var printedNumbering: PageNumbering? {
+        if let numbering = analysis?.numbering, numbering.differsFromPhysical { return numbering }
+        guard let document else { return nil }
+        let numbering = PageNumbering(runs: [], source: .pdfLabels,
+                                      labels: (0..<document.pageCount).map { document.page(at: $0)?.label ?? String($0 + 1) })
+        return numbering.differsFromPhysical ? numbering : nil
+    }
+
+    /// Where a page the reader typed leads.
+    struct TypedPage: Equatable {
+        var pageIndex: Int
+        /// The page asked for when the book has no such page (“page 510”, “PDF page 600”), so the closest one stands in.
+        var missing: String?
+    }
+
+    /// The page for a number the reader typed: a printed page when the book has its own numbering, or a PDF page
+    /// when written “pdf 31”. A page that does not exist leads to the closest one that does.
+    func typedPage(_ text: String) -> TypedPage? {
         var value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let pageCount = document?.pageCount ?? 0
         if value.hasPrefix("pdf") {
             value = String(value.dropFirst(3)).trimmingCharacters(in: CharacterSet(charactersIn: " .:"))
-            guard let number = Int(value), number >= 1, number <= (document?.pageCount ?? 0) else { return nil }
-            return number - 1
+            guard let number = Int(value), pageCount > 0 else { return nil }
+            let index = min(max(number, 1), pageCount) - 1
+            return TypedPage(pageIndex: index, missing: index == number - 1 ? nil : "PDF page \(number)")
         }
         for prefix in ["page", "p."] where value.hasPrefix(prefix) { value = String(value.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces) }
         if value.hasPrefix("p"), Int(value.dropFirst()) != nil { value = String(value.dropFirst()) }
-        if let numbering = analysis?.numbering, numbering.differsFromPhysical, let index = numbering.pageIndex(forLabel: value) { return index }
-        if let document, let index = (0..<document.pageCount).first(where: { document.page(at: $0)?.label == value }), document.page(at: index)?.label != String(index + 1) { return index }
-        guard let number = Int(value), number >= 1, number <= (document?.pageCount ?? 0) else { return nil }
-        return number - 1
+        if let numbering = printedNumbering {
+            guard let match = numbering.nearestPage(forLabel: value) else { return nil }
+            return TypedPage(pageIndex: match.pageIndex, missing: match.exact ? nil : "page \(value)")
+        }
+        guard let number = Int(value), pageCount > 0 else { return nil }
+        let index = min(max(number, 1), pageCount) - 1
+        return TypedPage(pageIndex: index, missing: index == number - 1 ? nil : "page \(number)")
+    }
+
+    /// Goes to a page typed in the page field, saying so when the book has no such page and another stands in.
+    func goToTypedPage(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard let page = typedPage(trimmed) else {
+            notify("This book has no page “\(trimmed)”.", source: "Go to Page")
+            return
+        }
+        reader.goToPage(page.pageIndex + 1)
+        if let missing = page.missing { notify("No \(missing); showing \(pageText(page.pageIndex)).", source: "Go to Page") }
     }
 
     // MARK: Outline titles

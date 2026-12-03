@@ -5,9 +5,10 @@ import LemmaCore
 
 @MainActor
 extension StudyStore {
-    /// The physical page of a printed page label from the book's index or a citation.
+    /// The physical page of a printed page label from the book's index or a citation, or the closest printed page
+    /// when the scan lacks it.
     func pageIndex(forPrinted label: String) -> Int? {
-        if let numbering = analysis?.numbering, let index = numbering.pageIndex(forLabel: label) { return index }
+        if let numbering = printedNumbering { return numbering.nearestPage(forLabel: label)?.pageIndex }
         guard let number = Int(label), number >= 1, number <= (document?.pageCount ?? 0) else { return nil }
         return number - 1
     }
