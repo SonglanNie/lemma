@@ -115,21 +115,34 @@ final class PageTextGuardTests: XCTestCase {
     }
 
     func testPDFKitReadsATaggedStructureThroughTheMethodsTheGuardReplaces() throws {
-        // PDFKit's accessibility code builds a page's text with no call on the page: see `PageAccessibilityGuard`.
-        let rootNode = try XCTUnwrap(NSClassFromString(PageAccessibilityGuard.rootNode.type))
-        XCTAssertNotNil(class_getClassMethod(rootNode, PageAccessibilityGuard.rootNode.selector))
-        for method in [PageAccessibilityGuard.search, PageAccessibilityGuard.imageNode] {
+        // PDFKit's accessibility code builds a page's text with no call on the page: see `PageStructureGuard`.
+        let rootNode = try XCTUnwrap(NSClassFromString(PageStructureGuard.rootNode.type))
+        XCTAssertNotNil(class_getClassMethod(rootNode, PageStructureGuard.rootNode.selector))
+        for method in [PageStructureGuard.search, PageStructureGuard.imageNode] {
             XCTAssertNotNil(class_getInstanceMethod(try XCTUnwrap(NSClassFromString(method.type)), method.selector))
         }
 
-        PageAccessibilityGuard.install()
-        PageAccessibilityGuard.install()
+        PageStructureGuard.install()
+        PageStructureGuard.install()
         let document = try fixture()
         let textGuard = PageTextGuard(textBlocked: [1])
         textGuard.watch(document)
         let builder = rootNode as AnyObject
-        XCTAssertNil(builder.perform(PageAccessibilityGuard.rootNode.selector, with: try XCTUnwrap(document.page(at: 1))))
-        XCTAssertNotNil(builder.perform(PageAccessibilityGuard.rootNode.selector, with: try XCTUnwrap(document.page(at: 2))), "Other pages keep their structure.")
+        XCTAssertNil(builder.perform(PageStructureGuard.rootNode.selector, with: try XCTUnwrap(document.page(at: 1))))
+        XCTAssertNotNil(builder.perform(PageStructureGuard.rootNode.selector, with: try XCTUnwrap(document.page(at: 2))), "Other pages keep their structure.")
+    }
+
+    func testPDFKitDetectsNoFormsOrTablesOnAnyPage() throws {
+        // Inserting detected tables into a page's structure traps on some pages that no analysis finds: see `PageStructureGuard`.
+        let analyzer = try XCTUnwrap(NSClassFromString(PageStructureGuard.analysis.type))
+        let method = try XCTUnwrap(class_getClassMethod(analyzer, PageStructureGuard.analysis.selector))
+
+        PageStructureGuard.install()
+        let page = try XCTUnwrap(try fixture().page(at: 2))
+        typealias Analyze = @convention(c) (AnyObject, Selector, PDFPage, Int, UInt) -> Int
+        let analyze = unsafeBitCast(method_getImplementation(method), to: Analyze.self)
+        _ = analyze(analyzer, PageStructureGuard.analysis.selector, page, PDFDisplayBox.cropBox.rawValue, PageStructureGuard.formDetection)
+        XCTAssertEqual(page.value(forKey: "didPerformFormDetection") as? Bool, false)
     }
 
     func testReadingTextNamesThePageInUseWithoutReportingASelection() throws {

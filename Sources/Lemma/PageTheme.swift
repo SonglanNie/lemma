@@ -105,7 +105,7 @@ final class ThemedPageProvider: NSObject, PDFDocumentDelegate, PageTextPolicy, @
     static let shared = ThemedPageProvider()
     override private init() {
         super.init()
-        PageAccessibilityGuard.install()
+        PageStructureGuard.install()
     }
     func classForPage() -> AnyClass { ThemedPage.self }
 

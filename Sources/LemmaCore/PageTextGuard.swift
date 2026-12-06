@@ -82,7 +82,8 @@ extension PDFDocument {
 /// Every call a page can receive is refused here, which callers already handle: `string` and `selection(for:)` return nil on
 /// any page. Three CoreGraphics functions build a page's text, and on macOS 26.4 all PDFKit's calls to them are covered:
 /// `CGPDFPageCopyString` by `string`, `CGPDFPageCopyPageLayout` by `buildPageLayout`, which is what a mouse move and a context
-/// menu reach, from PDFKit's own threads too, and `CGPDFPageCopyRootTaggedNode` by `PageAccessibilityGuard`.
+/// menu reach, from PDFKit's own threads too, and `CGPDFPageCopyRootTaggedNode`, which accessibility and Vision's form
+/// detection reach, by `PageStructureGuard`. Only PDFKit's debugging aids, turned on with `defaults write`, call it otherwise.
 ///
 /// Subclasses must hold no state: PDFKit makes these pages without running Swift's property initialisers, so a stored
 /// property reads as zeroed memory (an `Int?` reads as 0, on every page).
@@ -141,16 +142,37 @@ open class TextGuardedPage: PDFPage {
     }
 }
 
-/// Keeps PDFKit's accessibility code off refused pages. It reads a page's tagged structure, which builds the page's text, for
-/// anything that walks the accessibility tree and on some page changes with none, straight from `pageRef`: no method of the
-/// page is involved, so the three private methods that do so are replaced here, once for the whole process. Each hands such
-/// a page nothing, as for a page with no structure. `PageTextGuardTests` fails first if macOS renames one.
-public enum PageAccessibilityGuard {
+/// Keeps PDFKit off the routes that reach a page's tagged structure without asking the page. Reading the structure builds
+/// the page's text, and on some pages CoreGraphics traps there. No method of the page is involved, so the private methods
+/// that take these routes are replaced here, once for the whole process. `PageTextGuardTests` fails first if macOS renames one.
+///
+/// - Accessibility: three methods read the structure straight from `pageRef`, for anything that walks the accessibility
+///   tree and on some page changes with none. Each hands a refused page nothing, as for a page with no structure.
+/// - Form detection: as pages come into view, PDFKit has Vision look for form fields and tables on each, on its form-filling
+///   queue, and inserts the tables it finds into the page's structure. Rebuilding the structure then places each link
+///   annotation in it, and on some pages that traps (seen on a LaTeX manuscript's page with 18 links, on macOS 26.4.1).
+///   Selections and the structure without the tables are fine there, so no analysis finds such a page beforehand: form
+///   detection is turned off on every page. A book has no use for detected form fields or tables, and pages with text then
+///   skip Vision altogether. Vision still reads pages without text, which is how PDFKit makes scanned pages selectable.
+public enum PageStructureGuard {
     static let rootNode = (type: "PDFAccessibilityNode", selector: NSSelectorFromString("createPDFAccessibilityRootNode:"))
     static let search = (type: "PDFAccessibilityNodePage", selector: NSSelectorFromString("resultNodeForSearchString:searchRange:searchOption:resultRange:"))
     static let imageNode = (type: "PDFAccessibilityNodeAnnotation", selector: NSSelectorFromString("_associatedImageNodeRef"))
+    /// Every request for Vision's analysis of a page: a page coming into view asks for text and form detection, Find and
+    /// saving for text only, and tabbing between form fields for form detection only.
+    static let analysis = (type: "PDFPageAnalyzerV2", selector: NSSelectorFromString("analyzePage:withBox:requestTypes:"))
+    /// The bit of `analysis`'s request types that asks for form fields and tables. Bit 0 asks for text, on pages without any.
+    static let formDetection: UInt = 1 << 1
 
     private static let installation: Void = {
+        if let type = NSClassFromString(analysis.type), let method = class_getClassMethod(type, analysis.selector) {
+            typealias Original = @convention(c) (AnyObject, Selector, AnyObject?, Int, UInt) -> Int
+            let original = unsafeBitCast(method_getImplementation(method), to: Original.self), selector = analysis.selector
+            let replacement: @convention(block) (AnyObject, AnyObject?, Int, UInt) -> Int = { analyzer, page, box, types in
+                original(analyzer, selector, page, box, types & ~formDetection)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(replacement))
+        }
         if let type = NSClassFromString(rootNode.type), let method = class_getClassMethod(type, rootNode.selector) {
             typealias Original = @convention(c) (AnyObject, Selector, AnyObject?) -> UnsafeRawPointer?
             let original = unsafeBitCast(method_getImplementation(method), to: Original.self), selector = rootNode.selector
