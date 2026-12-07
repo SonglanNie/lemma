@@ -102,8 +102,9 @@ public enum StructureAnalyzer {
     ///   - definitions: every numbered definition found, with `location` set for those read from the text.
     ///   - boundaries: further places where a proof cannot continue (section headings from the outline).
     ///   - sections: the outline's chapters and sections with where they start, so mentions outside statements belong to them.
+    ///   - bodyStart: the first heading, from the outline or the text, where the text starts after a paper's title.
     public static func analyze(document: PDFDocument, texts: [String], definitions: [ReferenceTarget], mentions: [MentionRecord],
-                               sections outlineSections: [(key: ReferenceKey, point: TextPoint)] = [],
+                               sections outlineSections: [(key: ReferenceKey, point: TextPoint)] = [], bodyStart: TextPoint? = nil,
                                resolve: (ReferenceKey) -> ReferenceKey? = { $0 }) -> DocumentStructure {
         var structure = DocumentStructure()
         // Statement heads in reading order.
@@ -112,6 +113,8 @@ public enum StructureAnalyzer {
             .sorted { $0.point < $1.point }
         let sectionStarts = definitions.filter { $0.key.kind == .section && $0.location != nil }
             .map { TextPoint(pageIndex: $0.pageIndex, location: $0.location!) }
+        // Where the text starts on the first page, after a paper's title and abstract.
+        let body = ([bodyStart].compactMap { $0 } + sectionStarts).min()
         // Proof heads and end marks.
         var proofStarts: [(point: TextPoint, named: ReferenceKey?, headLength: Int)] = []
         var marks: [TextPoint] = []
@@ -121,7 +124,14 @@ public enum StructureAnalyzer {
             for match in proofHead.matches(in: text, range: whole) {
                 let head = string.substring(with: match.range(at: 1))
                 let named = ReferenceScanner.mentions(in: head).first { $0.key.kind == .theorem || $0.key.kind == .exercise }?.key
-                proofStarts.append((TextPoint(pageIndex: pageIndex, location: match.range.location), named.flatMap(resolve) ?? named, match.range.length))
+                let point = TextPoint(pageIndex: pageIndex, location: match.range.location)
+                // A paper's title can wrap so that a line opens with “Proof of”: “…Error Bound:⏎Proof of Trefethen’s
+                // Conjecture, Sharp Asymptotics, and…”. Such a line names no statement and has no full stop or colon, as a
+                // book's “Proof of the theorem” on a line of its own has none, but it stands before the text's first heading.
+                let punctuated = string.substring(with: match.range).trimmingCharacters(in: .whitespaces).last.map { ".:".contains($0) } ?? false
+                if pageIndex == 0, let body, point < body, named == nil, !punctuated,
+                   head.range(of: #"^\S+\s+of\s"#, options: .regularExpression) != nil { continue }
+                proofStarts.append((point, named.flatMap(resolve) ?? named, match.range.length))
             }
             // A proof opening a page whose running head PDFKit joined to it: the word before sits on another line.
             if let page = document.page(at: pageIndex) {

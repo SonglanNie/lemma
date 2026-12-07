@@ -696,7 +696,7 @@ extension ReferenceLayout {
 
 /// Persisted reference scanning, so a book is analysed once. Bump `currentVersion` when heuristics change.
 public struct ReferenceCache: Codable, Sendable {
-    public static let currentVersion = 6
+    public static let currentVersion = 7
     public var version = ReferenceCache.currentVersion
     public var scannedPages: Set<Int> = []
     public var targets: [ReferenceTarget] = []

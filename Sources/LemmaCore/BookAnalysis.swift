@@ -38,7 +38,7 @@ public struct CitationRecord: Codable, Equatable, Sendable {
 /// defined and cited, the back-of-book index and the reference list. Stored per document beside its search index.
 public struct BookAnalysis: Codable, Sendable {
     /// Bump when the analysis changes, so books are read again.
-    public static let currentVersion = 12
+    public static let currentVersion = 13
     public var version = BookAnalysis.currentVersion
     public var pageCount: Int
     public var numbering: PageNumbering?
@@ -328,8 +328,14 @@ public enum BookAnalyzer {
             let key = number.contains(".") || item.level > 0 ? ReferenceKey(kind: .section, number: number) : ReferenceKey(kind: .chapter, number: number)
             return (key, TextPoint(pageIndex: item.pageIndex, location: textLocation(of: item.title, near: item.point, on: page)))
         }
+        // The body starts at the first heading: the outline's first entry, numbered or not, or without an outline the first
+        // bold numbered heading in the text.
+        let bodyStart = (outline.isEmpty ? analysis.headings : outline).compactMap { item -> TextPoint? in
+            guard let page = document.page(at: item.pageIndex) else { return nil }
+            return TextPoint(pageIndex: item.pageIndex, location: textLocation(of: item.title, near: item.point, on: page))
+        }.min()
         analysis.structure = StructureAnalyzer.analyze(document: document, texts: texts, definitions: definitions, mentions: analysis.mentions,
-                                                       sections: outlinePoints, resolve: resolver.resolve)
+                                                       sections: outlinePoints, bodyStart: bodyStart, resolve: resolver.resolve)
 
         if !analysis.bibliography.isEmpty {
             let numeric = analysis.bibliography.contains { $0.label.map(BibliographyParser.isNumericLabel) == true }

@@ -1,0 +1,44 @@
+% Fixture: a paper with an outline whose title wraps so that its second line opens with “Proof of”, an abstract under it, and two
+% proofs: one headed “Proof of the bound” on a line of its own, as some books set it, and one “Proof of Theorem 2.”.
+% Compile with: tectonic proof-title.tex
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\title{Quadrature and the Classical Error Bound:\\ Proof of a Conjecture, Sharp Asymptotics, and Angular Bounds}
+\author{A. Author}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+For functions analytic in an ellipse, the classical rule satisfies an error bound that decays twice as fast as the bound
+given by the standard argument for the other rule. We prove that the other rule nevertheless achieves the same bound for
+all degrees below a threshold, and we determine the largest admissible degree to two asymptotic terms.
+\end{abstract}
+
+\section{Introduction}
+We bound the error of the rule in terms of the parameter of the ellipse.
+
+\begin{lemma}\label{lem:bound}
+The error is at most $2M\rho^{-n}$.
+\end{lemma}
+\noindent\textit{Proof of the bound}\par
+\noindent The error kernel is bounded on the ellipse by $2\rho^{-n}$, and integrating it against $f$ gives the bound.
+\qed
+
+\section{The main result}
+\begin{theorem}\label{thm:main}
+The rule attains the classical bound for all $n\le n_\rho$.
+\end{theorem}
+
+The proof uses Lemma~\ref{lem:bound}.
+
+\begin{proof}[Proof of Theorem~\ref{thm:main}]
+Lemma~\ref{lem:bound} bounds each term, and summing over the degrees gives the claim.
+\end{proof}
+
+\end{document}

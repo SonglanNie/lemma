@@ -17,6 +17,7 @@ The detailed notes written for each version before 3.0 are in [docs/HISTORY.md](
 - The reference counts beside equations, statements and captions now sit in the page margin, level with their label, so they no longer cover the text. A page with no room in either margin shows no count, and hovering the label still gives it. A citation that opens a line, as in “(16c) for ∆g we have”, is no longer read as the equation's label, which had put a count in the middle of the sentence.
 - Right-clicking a page that crashes macOS's text selection no longer ends Lemma: the menu on such a page leaves out macOS's own items, such as Copy and the zoom commands.
 - A page whose text never finishes reading no longer takes the whole Mac's memory in a book without an analysis, such as a password-protected one. Lemma stops itself at 6 GB, says which page it was as it closes, and keeps that page's text out of use, so the book opens safely next time.
+- The second line of a paper's title, such as “Proof of Trefethen’s Conjecture, …”, no longer folds the abstract under it as a proof. Books are read again once to pick this up, and their references with them.
 - A PDF in the side editor keeps the page and zoom just reached when its tab is left for a tab of another PDF. Scrolling or zooming and then switching within a third of a second lost them, and the tab came back fitted to its width on the page it was opened at.
 
 ## 3.6.1 (November 2026)

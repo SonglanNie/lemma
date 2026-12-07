@@ -148,6 +148,14 @@ final class GeneralityTests: XCTestCase {
         }
     }
 
+    func testATitleLineOpeningWithProofOfIsNotAProof() throws {
+        let structure = try analyze("proof-title").structure
+        XCTAssertEqual(structure.proofs.map(\.statement), [ReferenceKey(kind: .theorem, number: "1", name: "Lemma"),
+                                                         ReferenceKey(kind: .theorem, number: "2", name: "Theorem")],
+                       "“Proof of a Conjecture, Sharp Asymptotics…” on the title's second line heads nothing; “Proof of the bound” on its own line does.")
+        XCTAssertTrue(structure.proofs.allSatisfy(\.endsWithMark))
+    }
+
     func testParenthesesAfterALabelTellACitationFromAHead() {
         func cites(_ line: String) -> Bool {
             let label = (line as NSString).range(of: #"^\S+\s?[\d.]*\d"#, options: .regularExpression)
