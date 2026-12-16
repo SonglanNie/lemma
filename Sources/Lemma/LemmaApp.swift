@@ -34,7 +34,7 @@ final class LemmaAppDelegate: NSObject, NSApplicationDelegate {
     let app = AppModel()
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls { app.front.openLink(url) }
+        for url in urls { app.openLink(url) }
     }
 }
 
@@ -48,7 +48,7 @@ private struct ReaderScene: View {
     var body: some View {
         Group {
             if let store {
-                ReaderWindow(store: store).onOpenURL { app.front.openLink($0) }
+                ReaderWindow(store: store).onOpenURL { app.openLink($0) }
             } else { Color.clear }
         }
         .frame(minWidth: 960, minHeight: 640)

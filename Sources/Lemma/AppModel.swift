@@ -187,6 +187,23 @@ final class AppModel {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// Opens a link or a PDF the system asks for. A PDF that a window already has in a tab comes forward there, rather than
+    /// opening a second time in the window used last; anything else opens in that window.
+    func openLink(_ url: URL) {
+        let store = url.isFileURL ? windowHolding(url) ?? front : front
+        if store !== front { show(store) }
+        store.openLink(url)
+    }
+
+    /// The window with this PDF in a tab: the front one if it has it, then one showing it, then any other.
+    private func windowHolding(_ url: URL) -> StudyStore? {
+        let key = LibraryPaths.key(url.path)
+        let open = Set(windows.flatMap { $0.tabs.map(\.id) })
+        let ids = library.filter { open.contains($0.id) && LibraryPaths.key($0.sourcePath) == key }.map(\.id)
+        if front.tabs.contains(where: { ids.contains($0.id) }) { return front }
+        return ids.lazy.compactMap { self.owner(of: $0) }.first
+    }
+
     /// Moves a book's tab into another window, at a tab's place (or at the end), and shows it there. The source window
     /// hands over its loaded document and what was built from it, so nothing is read again; left with no tab, it
     /// closes, as a browser window does.

@@ -17,6 +17,7 @@ final class ReferenceIndex {
     private var mentionCache: [Int: [PageMention]] = [:]
     private var mentionOrder: [Int] = []
     private var dirty = false
+    private var discarded = false
     private var prefetchTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
     /// The whole-book analysis, when ready: every definition is then known, and citations are linked.
@@ -232,9 +233,16 @@ final class ReferenceIndex {
         return result
     }
 
+    /// Stops saving for good: the PDF this index read has changed on disk.
+    func discard() {
+        discarded = true
+        cancelPrefetch()
+        saveTask?.cancel(); saveTask = nil
+    }
+
     func saveIfNeeded() {
         saveTask?.cancel(); saveTask = nil
-        guard dirty else { return }
+        guard dirty, !discarded else { return }
         dirty = false
         try? repository.save(cache, id: workspaceID)
     }

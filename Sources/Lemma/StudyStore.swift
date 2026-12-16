@@ -109,6 +109,8 @@ final class StudyStore {
     var outlineFollows = true
     /// Documents of other books shown in side editors, by fingerprint.
     @ObservationIgnored var sideDocuments: [String: PDFDocument] = [:]
+    /// Bumped when a book's PDF changed on disk, so a side editor showing it reads the new one.
+    var sideDocumentsRevision = 0
     var mainPDFDropDestination: EditorDropDestination?
     var sidePDFDropDestination: EditorDropDestination?
     var formulaRequest: FormulaRequest?
@@ -486,9 +488,18 @@ final class StudyStore {
     @discardableResult
     private func finishOpen(_ url: URL, fingerprint: String, scoped: Bool, toSide: Bool, quiet: Bool, then: ((Bool) -> Void)?) -> OpenOutcome {
         do {
-            let (id, isCopy) = bookID(for: url, fingerprint: fingerprint)
+            let (matchedID, isCopy) = bookID(for: url, fingerprint: fingerprint)
+            // An unreadable workspace file throws here rather than being replaced by an empty one.
+            var onDisk = self.workspace?.id != matchedID ? try repository.load(id: matchedID) : savedSnapshot
+            var existing = (self.workspace?.id == matchedID ? self.workspace : app.currentWorkspace(matchedID)) ?? onDisk
+            if existing == nil, let previous = try carryOverCandidate(for: url, fingerprint: fingerprint) {
+                existing = previous.workspace; onDisk = previous.onDisk
+            }
+            let id = existing?.id ?? matchedID
+            // The PDF changed on disk since the book was last read (annotated in another app, downloaded again, synced).
+            let changed = existing.map { $0.fingerprint != fingerprint } ?? false
             let pdf: PDFDocument
-            if let cached = documents[id] ?? sideDocuments[id] {
+            if !changed, let cached = documents[id] ?? sideDocuments[id] {
                 // The book is open already, perhaps beside the reader: one document, so its reference index, which holds
                 // the document weakly, keeps working.
                 pdf = cached
@@ -508,21 +519,18 @@ final class StudyStore {
                 guard loaded.pageCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
                 pdf = loaded
             }
-            let current = self.workspace?.id == id ? self.workspace : app.currentWorkspace(id)
-            // An unreadable workspace file throws here rather than being replaced by an empty one.
-            var onDisk = self.workspace?.id != id ? try repository.load(id: id) : savedSnapshot
-            var carried: (pages: Int?, title: String)?
+            let previousPageCount = existing?.pageCount
             var workspace: StudyWorkspace
-            if let current { workspace = current }
-            else if let onDisk { workspace = onDisk }
-            else if let previous = try carryOverCandidate(for: url, fingerprint: fingerprint) {
-                // The PDF changed on disk (annotated in another app, downloaded again, synced): the notes follow it under
-                // their id, which projects, links and tabs name; what was made from the old bytes is made again.
-                workspace = previous.workspace
-                onDisk = previous.onDisk
-                carried = (previous.workspace.pageCount, previous.workspace.title)
-                workspace.fingerprint = fingerprint
-                forgetDerivedData(workspace.id)
+            if let existing {
+                workspace = existing
+                if changed {
+                    // The notes follow the PDF under their id, which projects, links and tabs name; what any window made
+                    // from the old bytes is made again.
+                    workspace.fingerprint = fingerprint
+                    for window in app.windows { window.forgetDocument(id) }
+                    repository.discardDerivedData(id: id)
+                    CoverThumbnails.shared.forget(id)
+                }
             } else {
                 let fileTitle = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_", with: " ")
                 // A copy has the same PDF title as the book it copies; only its file name tells the two apart.
@@ -552,8 +560,9 @@ final class StudyStore {
             }
             if toSide, let front = self.workspace {
                 // Opening a discovered PDF beside the reader must not switch books or reset the notebook.
-                if front.id == workspace.id { self.workspace = workspace }
-                else {
+                if front.id == workspace.id {
+                    if changed { present(workspace, document: pdf, onDisk: onDisk) } else { self.workspace = workspace }
+                } else {
                     var snapshot = workspace; snapshot.schemaVersion = 10
                     repository.saveLater(snapshot, completion: saveCompletion(for: workspace.id))
                     contentSavesInFlight += 1
@@ -567,9 +576,10 @@ final class StudyStore {
                 present(workspace, document: pdf, onDisk: onDisk)
             }
             libraries.watchWorkspace(url.path)
-            if let carried {
-                if let pages = carried.pages, pages != pdf.pageCount {
-                    notify("“\(carried.title)” changed on disk and now has \(pdf.pageCount) pages instead of \(pages). Your notes moved with it: check that they still point to the right places.",
+            if changed {
+                for window in app.windows where window !== self { window.showChangedPDF(of: id, at: url, fingerprint: fingerprint) }
+                if let pages = previousPageCount, pages != pdf.pageCount {
+                    notify("“\(workspace.title)” changed on disk and now has \(pdf.pageCount) pages instead of \(pages). Your notes moved with it: check that they still point to the right places.",
                            severity: .warning, source: "Library", timeout: 20)
                 } else {
                     notify("This PDF changed on disk; your notes moved with it.", source: "Library")
@@ -637,20 +647,31 @@ final class StudyStore {
         guard let match else { return nil }
         if let front = self.workspace, front.id == match.id { return (front, savedSnapshot) }
         let saved = try repository.load(id: match.id)
-        return (saved ?? match, saved)
+        // Another window may show the book with edits it has not saved yet.
+        return (app.currentWorkspace(match.id) ?? saved ?? match, saved)
     }
 
-    /// What was made from a book's old bytes: its analysis, reference and page-text caches, its search index and cover.
-    private func forgetDerivedData(_ id: String) {
+    /// Lets go of what this window read from a book's old bytes: its document, analysis, reference index and page text.
+    private func forgetDocument(_ id: String) {
         analyses.removeValue(forKey: id)?.cancel()
-        referenceIndexes.removeValue(forKey: id)
+        referenceIndexes.removeValue(forKey: id)?.discard()
         documents[id] = nil; sideDocuments[id] = nil
         recentDocuments.removeAll { $0 == id }
         outlineCache[id] = nil
         pageTextMaps = pageTextMaps.filter { !$0.key.hasPrefix(id + "#") }
         if indexedWorkspaceID == id { indexProgress = nil; indexedWorkspaceID = nil }
-        repository.discardDerivedData(id: id)
-        CoverThumbnails.shared.forget(id)
+        sideDocumentsRevision += 1
+    }
+
+    /// Another window found that a book's PDF changed on disk. The book in front here is read again at its place, behind a
+    /// file or Settings tab in front of it; one in a background tab is read when it is shown, and a side editor reads its own.
+    private func showChangedPDF(of id: String, at url: URL, fingerprint: String) {
+        guard workspace?.id == id else { return }
+        flush()
+        let editor = activeEditorID
+        finishOpen(url, fingerprint: fingerprint, scoped: url.startAccessingSecurityScopedResource(), toSide: false, quiet: true) { [weak self] opened in
+            if opened, let editor { self?.activateMainTab(editor) }
+        }
     }
 
     /// Whether a saved bookmark still leads to this very file, so it is kept (and the workspace left unchanged).

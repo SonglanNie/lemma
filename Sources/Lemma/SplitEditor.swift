@@ -54,6 +54,8 @@ struct SecondaryEditor: View {
             .padding(.leading, 12).padding(.trailing, 6).frame(height: VSMetrics.breadcrumbHeight)
             .background(theme[.breadcrumbBackground])
             }
+            // Read here because `sideDocuments`, which this view fills as it draws, is not observed.
+            let _ = store.sideDocumentsRevision
             if let document = store.sideDocument(for: state) {
                 SecondaryPDFSurface(store: store, document: document, state: state, pageThemeRevision: store.pageThemeRevision)
             } else {

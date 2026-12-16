@@ -20,6 +20,10 @@ The detailed notes written for each version before 3.0 are in [docs/HISTORY.md](
 - The second line of a paper's title, such as “Proof of Trefethen’s Conjecture, …”, no longer folds the abstract under it as a proof. Books are read again once to pick this up, and their references with them.
 - A PDF in the side editor keeps the page and zoom just reached when its tab is left for a tab of another PDF. Scrolling or zooming and then switching within a third of a second lost them, and the tab came back fitted to its width on the page it was opened at.
 - Scrolling through a PDF with links, such as a LaTeX paper, no longer crashes Lemma on some pages as they come into view. macOS looked for form fields and tables on every page shown, and adding the tables it found crashed on a few pages. Lemma now leaves out that search, which a book has no use for. Scanned pages still get their text recognized.
+- Double-clicking a PDF in Finder, or dropping it on Lemma in the Dock, brings forward the window that already has it in a tab. It used to open a second copy in the window used last.
+- A PDF that changed on disk is read again in every window that shows it, at each window's own page, and in side editors. Only the window it was opened in took the change before: any other kept the old pages, even when the file was opened again from there.
+- A PDF put back to the contents it was first opened with, such as after an undone edit, is read again too, rather than staying on the later version.
+- Opening a changed PDF in one window no longer loses the last second or so of typing in its notes in another.
 
 ## 3.6.1 (November 2026)
 
